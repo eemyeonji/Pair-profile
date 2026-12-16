@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>페어 프로필 메이커</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+  :root { --line:#e3e3e8; --ink:#1f1f24; --sub:#7a7a85; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"Pretendard Variable", Pretendard, sans-serif; background:#f5f5f8; color:var(--ink); }
+  header { padding:16px 22px; background:#fff; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; }
+  header p { margin:0; color:var(--sub); font-size:13px; }
+  .wrap { display:grid; grid-template-columns:380px 1fr; min-height:calc(100vh - 58px); }
+  aside { background:#fff; border-right:1px solid var(--line); padding:14px; overflow-y:auto; max-height:calc(100vh - 58px); }
+  main { padding:20px; position:sticky; top:0; align-self:start; }
+  #view { width:100%; height:auto; display:block; background:#fff; border-radius:6px; box-shadow:0 4px 24px rgba(0,0,0,.08); touch-action:none; }
+  details { border:1px solid var(--line); border-radius:10px; margin-bottom:10px; background:#fff; }
+  summary { cursor:pointer; padding:11px 13px; font-weight:700; font-size:14px; }
+  .sec { padding:2px 13px 13px; }
+  label { display:block; font-size:12px; color:var(--sub); margin:9px 0 4px; }
+  input[type=text], textarea, select { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; font:inherit; font-size:13px; background:#fff; }
+  textarea { min-height:86px; resize:vertical; line-height:1.5; }
+  input[type=color] { width:44px; height:32px; border:1px solid var(--line); border-radius:6px; padding:2px; background:#fff; cursor:pointer; }
+  input[type=range] { width:100%; }
+  input[type=file] { font-size:12px; margin-top:6px; width:100%; }
+  .row { display:flex; gap:6px; align-items:center; }
+  .slot { border-top:1px dashed var(--line); padding-top:10px; margin-top:10px; }
+  .slot:first-child { border-top:0; margin-top:0; }
+  .slot b { font-size:13px; }
+  .grid3 { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  .grid3 label { margin-top:4px; }
+  button { font:inherit; font-size:13px; padding:8px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button:hover { background:#f2f2f5; }
+  button.primary { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .btns { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; align-items:center; }
+  .hint { font-size:12px; color:var(--sub); margin-top:8px; line-height:1.6; }
+  @media (max-width:880px) {
+    .wrap { grid-template-columns:1fr; }
+    aside { max-height:none; border-right:0; order:2; }
+    main { position:static; order:1; padding:12px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>페어 프로필 메이커</h1>
+  <p>왼쪽에 내용을 입력하고 이미지를 올리면 바로 그려져요. 이미지는 드래그로 이동, 휠로 확대할 수 있어요.</p>
+</header>
+<div class="wrap">
+  <aside id="panel"></aside>
+  <main>
+    <canvas id="view" width="2000" height="1200"></canvas>
+    <div class="btns" style="justify-content:flex-end">
+      <select id="scale" style="width:auto">
+        <option value="1">2000 × 1200 (기본)</option>
+        <option value="1.5">3000 × 1800 (1.5배)</option>
+        <option value="2" selected>4000 × 2400 (2배)</option>
+      </select>
+      <button class="primary" id="savePng">PNG 저장</button>
+    </div>
+    <p class="hint" style="text-align:right">빈 칸을 클릭하면 이미지를 바로 올릴 수 있어요.</p>
+  </main>
+</div>
+<input type="file" id="loadJson" accept=".json,application/json" hidden>
+
+<script>
+const W = 2000, H = 1200;
+const FONT = '"Pretendard Variable", Pretendard, sans-serif';
+const STORE_KEY = 'pairProfileMaker.v1';
+
+// ---------- 레이아웃 (캔버스 좌표) ----------
+const SLOTS = {
+  aBody:  { x:476,  y:68,  w:512, h:1065, r:12, label:'A 전신' },
+  bBody:  { x:1013, y:68,  w:512, h:1065, r:12, label:'B 전신' },
+  aFace:  { x:80,   y:133, w:320, h:445,  r:14, label:'A 얼굴' },
+  bFace:  { x:1598, y:133, w:320, h:445,  r:14, label:'B 얼굴' },
+  aChibi: { x:357,  y:903, w:223, h:270,  r:12, label:'A SD' },
+  bChibi: { x:1428, y:903, w:224, h:270,  r:12, label:'B SD' },
+};
+const SLOT_KEYS = Object.keys(SLOTS);
+const STICKERS = ['sticker1', 'sticker2'];
+const INFO = { A:{ x:28, y:617, w:416, h:500 }, B:{ x:1556, y:617, w:416, h:500 } };
+
+// ---------- 기본값 ----------
+const DEFAULT = {
+  watermark: '@your_id',
+  bgColor: '#ffffff',
+  borderColor: '#8c8c92',
+  textColor: '#151515',
+  A: {
+    letter:'A', accent:'#7b5ea7', title:'캐릭터 A / 170cm 25세',
+    palette:['#ecebf2', '#7b5ea7', '#7b5ea7', '#efe9ee'],
+    featTitle:'특징', features:'- 머리색, 머리 모양\n- 눈매, 눈 색\n- 외형 분위기\n- 체형',
+    mustTitle:'빠지면 안 돼요!', must:'- 꼭 들어가야 하는 포인트 1\n- 포인트 2',
+  },
+  B: {
+    letter:'B', accent:'#a30000', title:'캐릭터 B / 185cm 30세',
+    palette:['#000000', '#a30000', '#a30000', '#e2d5d2'],
+    featTitle:'특징', features:'- 머리색, 머리 모양\n- 눈매, 눈 색\n- 눈썹 모양\n- 체형',
+    mustTitle:'빠지면 안 돼요!', must:'- 꼭 들어가야 하는 포인트 1\n- 포인트 2',
+  },
+  relTitle: '관계성 요약',
+  rel: '관계 키워드 1\n관계 키워드 2\n관계 키워드 3',
+  images: Object.fromEntries([...SLOT_KEYS, ...STICKERS].map(k => [k, null])),
+  adjust: Object.fromEntries(SLOT_KEYS.map(k => [k, { zoom:1, x:0, y:0 }])),
+  stickers: { sticker1:{ x:850, y:790, w:150 }, sticker2:{ x:1000, y:780, w:170 } },
+};
+
+const clone = o => JSON.parse(JSON.stringify(o));
+function merge(base, over) {
+  if (Array.isArray(base)) return Array.isArray(over) ? base.map((v, i) => over[i] ?? v) : base;
+  if (base && typeof base === 'object') {
+    const out = {};
+    for (const k in base) out[k] = (over && typeof over === 'object' && k in over) ? merge(base[k], over[k]) : clone(base[k]);
+    return out;
+  }
+  return over ?? base;
+}
+
+let state = clone(DEFAULT);
+const imgs = {};
+
+// ---------- 패널 UI ----------
+function charSection(k) {
+  return `<details ${k === 'A' ? 'open' : ''}><summary>${k} 캐릭터</summary><div class="sec">
+    <label>머리글자 · 강조색</label>
+    <div class="row"><input type="text" data-path="${k}.letter" style="width:70px"><input type="color" data-path="${k}.accent"></div>
+    <label>이름 줄 (예: 이름 / 170cm 25세)</label><input type="text" data-path="${k}.title">
+    <label>컬러 팔레트 4칸</label>
+    <div class="row">${[0,1,2,3].map(i => `<input type="color" data-path="${k}.palette.${i}">`).join('')}</div>
+    <label>첫 번째 소제목</label><input type="text" data-path="${k}.featTitle">
+    <label>내용 (한 줄에 하나씩)</label><textarea data-path="${k}.features"></textarea>
+    <label>두 번째 소제목</label><input type="text" data-path="${k}.mustTitle">
+    <label>내용</label><textarea data-path="${k}.must" style="min-height:62px"></textarea>
+  </div></details>`;
+}
+function slotUI(k) {
+  return `<div class="slot"><b>${SLOTS[k].label}</b>
+    <input type="file" accept="image/*" data-img="${k}">
+    <div class="grid3">
+      <div><label>확대</label><input type="range" min="0.3" max="4" step="0.01" data-path="adjust.${k}.zoom"></div>
+      <div><label>좌우</label><input type="range" min="-100" max="100" step="0.5" data-path="adjust.${k}.x"></div>
+      <div><label>상하</label><input type="range" min="-100" max="100" step="0.5" data-path="adjust.${k}.y"></div>
+    </div>
+    <div class="btns"><button data-reset="${k}">위치 초기화</button><button data-clear="${k}">이미지 삭제</button></div>
+  </div>`;
+}
+function stickerUI(k, i) {
+  return `<div class="slot"><b>스티커 ${i}</b>
+    <input type="file" accept="image/*" data-img="${k}">
+    <div class="grid3">
+      <div><label>가로 위치</label><input type="range" min="-300" max="2000" step="1" data-path="stickers.${k}.x"></div>
+      <div><label>세로 위치</label><input type="range" min="-300" max="1200" step="1" data-path="stickers.${k}.y"></div>
+      <div><label>크기</label><input type="range" min="30" max="800" step="1" data-path="stickers.${k}.w"></div>
+    </div>
+    <div class="btns"><button data-clear="${k}">이미지 삭제</button></div>
+  </div>`;
+}
+
+const panel = document.getElementById('panel');
+panel.innerHTML = `
+  <details open><summary>이미지</summary><div class="sec">
+    ${SLOT_KEYS.map(slotUI).join('')}
+    <p class="hint">미리보기에서 이미지를 드래그하면 이동, 마우스 휠로 확대·축소돼요.</p>
+  </div></details>
+  ${charSection('A')}
+  ${charSection('B')}
+  <details><summary>관계성 박스</summary><div class="sec">
+    <label>제목</label><input type="text" data-path="relTitle">
+    <label>내용 (한 줄에 하나씩, 줄이 늘면 박스가 위로 커져요)</label><textarea data-path="rel"></textarea>
+  </div></details>
+  <details><summary>스티커 (자유 배치, 투명 PNG 추천)</summary><div class="sec">
+    ${STICKERS.map((k, i) => stickerUI(k, i + 1)).join('')}
+  </div></details>
+  <details><summary>전체 색 · 워터마크</summary><div class="sec">
+    <label>워터마크 (비우면 표시 안 함)</label><input type="text" data-path="watermark">
+    <div class="grid3">
+      <div><label>배경</label><input type="color" data-path="bgColor"></div>
+      <div><label>테두리</label><input type="color" data-path="borderColor"></div>
+      <div><label>글자</label><input type="color" data-path="textColor"></div>
+    </div>
+  </div></details>
+  <details open><summary>작업 저장 · 불러오기</summary><div class="sec">
+    <div class="btns">
+      <button id="saveJson">작업 파일 저장</button>
+      <button id="openJson">작업 불러오기</button>
+      <button id="resetAll">전체 초기화</button>
+    </div>
+    <p class="hint">작업은 이 브라우저에 자동 저장돼요. 이미지가 크면 자동 저장이 안 될 수 있으니, 중요한 작업은 '작업 파일 저장'으로 .json 파일을 받아 두세요.</p>
+  </div></details>
+`;
+
+const getP = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
+function setP(o, p, v) { const ks = p.split('.'); const last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v; }
+function syncInputs() {
+  panel.querySelectorAll('[data-path]').forEach(el => { const v = getP(state, el.dataset.path); el.value = v ?? ''; });
+}
+
+panel.addEventListener('input', e => {
+  const p = e.target.dataset.path; if (!p) return;
+  setP(state, p, e.target.type === 'range' ? parseFloat(e.target.value) : e.target.value);
+  schedule();
+});
+panel.addEventListener('change', async e => {
+  const k = e.target.dataset.img; if (!k) return;
+  const f = e.target.files[0]; if (!f) return;
+  const url = await readFile(f);
+  state.images[k] = url;
+  if (state.adjust[k]) state.adjust[k] = { zoom:1, x:0, y:0 };
+  await loadImg(k, url);
+  e.target.value = '';
+  syncInputs(); schedule();
+});
+panel.addEventListener('click', e => {
+  const c = e.target.dataset.clear, r = e.target.dataset.reset;
+  if (c) { state.images[c] = null; delete imgs[c]; schedule(); }
+  if (r) { state.adjust[r] = { zoom:1, x:0, y:0 }; syncInputs(); schedule(); }
+});
+
+function readFile(f) {
+  return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(f); });
+}
+function loadImg(k, url) {
+  return new Promise(res => {
+    if (!url) { delete imgs[k]; return res(); }
+    const im = new Image();
+    im.onload = () => { imgs[k] = im; res(); };
+    im.onerror = () => { delete imgs[k]; res(); };
+    im.src = url;
+  });
+}
+
+// ---------- 그리기 ----------
+const font = (w, s) => `${w} ${s}px ${FONT}`;
+function rr(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function fitText(ctx, t, x, y, maxW, weight, size, align = 'left') {
+  let s = size; ctx.font = font(weight, s);
+  while (ctx.measureText(t).width > maxW && s > 10) { s -= 1; ctx.font = font(weight, s); }
+  ctx.textAlign = align; ctx.fillText(t, x, y);
+}
+
+function drawSlot(ctx, k, exporting) {
+  const s = SLOTS[k], img = imgs[k], a = state.adjust[k];
+  ctx.save();
+  rr(ctx, s.x, s.y, s.w, s.h, s.r);
+  ctx.fillStyle = img ? '#ffffff' : '#f1f1f4'; ctx.fill(); ctx.clip();
+  if (img) {
+    const sc = Math.max(s.w / img.naturalWidth, s.h / img.naturalHeight) * a.zoom;
+    const dw = img.naturalWidth * sc, dh = img.naturalHeight * sc;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, s.x + (s.w - dw) / 2 + a.x / 100 * s.w, s.y + (s.h - dh) / 2 + a.y / 100 * s.h, dw, dh);
+  } else if (!exporting) {
+    ctx.fillStyle = '#b3b3bc'; ctx.font = font(600, 24); ctx.textAlign = 'center';
+    ctx.fillText(s.label, s.x + s.w / 2, s.y + s.h / 2 - 4);
+    ctx.font = font(400, 18); ctx.fillText('클릭해서 업로드', s.x + s.w / 2, s.y + s.h / 2 + 24);
+  }
+  ctx.restore();
+  rr(ctx, s.x, s.y, s.w, s.h, s.r);
+  ctx.lineWidth = 3; ctx.strokeStyle = state.borderColor; ctx.stroke();
+}
+
+function drawInfo(ctx, k) {
+  const c = state[k], b = INFO[k], left = k === 'A';
+  rr(ctx, b.x, b.y, b.w, b.h, 16);
+  ctx.fillStyle = '#ffffff'; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = state.borderColor; ctx.stroke();
+
+  // 팔레트
+  const pad = 36, sw = 80, gap = 8;
+  c.palette.forEach((col, i) => {
+    rr(ctx, b.x + pad + i * (sw + gap), b.y + 23, sw, sw, 10);
+    ctx.fillStyle = col; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = state.borderColor; ctx.stroke();
+  });
+
+  // 텍스트 (줄이 많으면 자동으로 촘촘하게)
+  const feats = c.features.split('\n'), musts = c.must.split('\n');
+  const need = 46 + (feats.length - 1) * 30 + 64 + 45 + (musts.length - 1) * 30;
+  const avail = b.h - 150 - 28;
+  const f = Math.min(1, avail / need);
+  const tx = left ? b.x + 40 : b.x + b.w - 40;
+  const align = left ? 'left' : 'right';
+  const lineMax = y => (y > 880 ? 280 : b.w - 80); // SD 칸과 겹치는 아래쪽은 폭 제한
+
+  ctx.fillStyle = state.textColor;
+  let y = b.y + 150;
+  fitText(ctx, c.featTitle, tx, y, b.w - 80, 800, 27, align);
+  y += 46 * f;
+  feats.forEach((t, i) => { if (i) y += 30 * f; fitText(ctx, t, tx, y, lineMax(y), 400, Math.round(24 * Math.max(f, .8)), align); });
+  y += 64 * f;
+  fitText(ctx, c.mustTitle, tx, y, lineMax(y), 800, 27, align);
+  y += 45 * f;
+  musts.forEach((t, i) => { if (i) y += 30 * f; fitText(ctx, t, tx, y, lineMax(y), 400, Math.round(24 * Math.max(f, .8)), align); });
+}
+
+function drawRel(ctx) {
+  const lines = state.rel.split('\n');
+  const w = 336, h = 68 + lines.length * 30, x = 832, y = 1170 - h;
+  rr(ctx, x, y, w, h, 12);
+  ctx.fillStyle = '#ffffff'; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = state.borderColor; ctx.stroke();
+  ctx.fillStyle = state.textColor;
+  fitText(ctx, state.relTitle, x + w / 2, y + 42, w - 40, 800, 27, 'center');
+  lines.forEach((t, i) => fitText(ctx, t, x + w / 2, y + 80 + i * 30, w - 40, 400, 24, 'center'));
+}
+
+function drawStickers(ctx) {
+  STICKERS.forEach(k => {
+    const img = imgs[k]; if (!img) return;
+    const s = state.stickers[k];
+    ctx.drawImage(img, s.x, s.y, s.w, s.w * img.naturalHeight / img.naturalWidth);
+  });
+}
+
+function drawHeader(ctx) {
+  const A = state.A, B = state.B;
+  ctx.textAlign = 'left'; ctx.fillStyle = A.accent; ctx.font = font(800, 90);
+  ctx.fillText(A.letter, 22, 106);
+  const aw = A.letter ? ctx.measureText(A.letter).width + 30 : 0;
+  ctx.fillStyle = state.textColor;
+  fitText(ctx, A.title, 22 + aw, 92, 456 - (22 + aw), 800, 36, 'left');
+
+  ctx.textAlign = 'right'; ctx.fillStyle = B.accent; ctx.font = font(800, 90);
+  ctx.fillText(B.letter, 1978, 106);
+  const bw = B.letter ? ctx.measureText(B.letter).width + 30 : 0;
+  ctx.fillStyle = state.textColor;
+  fitText(ctx, B.title, 1978 - bw, 92, (1978 - bw) - 1544, 800, 36, 'right');
+}
+
+function draw(ctx, exporting = false) {
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = state.bgColor; ctx.fillRect(0, 0, W, H);
+  if (state.watermark) { ctx.fillStyle = 'rgba(0,0,0,.18)'; fitText(ctx, state.watermark, W / 2, 46, 480, 400, 22, 'center'); }
+  drawSlot(ctx, 'aBody', exporting); drawSlot(ctx, 'bBody', exporting);
+  drawSlot(ctx, 'aFace', exporting); drawSlot(ctx, 'bFace', exporting);
+  drawInfo(ctx, 'A'); drawInfo(ctx, 'B');
+  drawSlot(ctx, 'aChibi', exporting); drawSlot(ctx, 'bChibi', exporting);
+  drawRel(ctx);
+  drawStickers(ctx);
+  drawHeader(ctx);
+}
+
+// ---------- 폰트 · 렌더 루프 ----------
+function allText() {
+  const A = state.A, B = state.B;
+  return [state.watermark, state.relTitle, state.rel, A.letter, A.title, A.featTitle, A.features, A.mustTitle, A.must,
+          B.letter, B.title, B.featTitle, B.features, B.mustTitle, B.must, 'A 얼굴 B 전신 SD 클릭해서 업로드'].join(' ');
+}
+function ensureFonts() {
+  const t = allText();
+  return Promise.all([400, 600, 800].map(w => document.fonts.load(font(w, 24), t))).catch(() => {});
+}
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => schedule());
+
+const view = document.getElementById('view');
+const vctx = view.getContext('2d');
+let raf = 0, saveTimer = 0;
+function schedule() {
+  if (raf) return;
+  raf = requestAnimationFrame(() => {
+    raf = 0;
+    draw(vctx);
+    ensureFonts();
+    clearTimeout(saveTimer); saveTimer = setTimeout(autosave, 600);
+  });
+}
+function autosave() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  catch (e) {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ ...state, images:{} })); } catch (e2) {}
+  }
+}
+
+// ---------- 캔버스 드래그 · 휠 ----------
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+function toCanvas(e) { const r = view.getBoundingClientRect(); return { x:(e.clientX - r.left) * W / r.width, y:(e.clientY - r.top) * H / r.height }; }
+function hit(p, includeEmpty = false) {
+  for (const k of [...STICKERS].reverse()) {
+    const img = imgs[k]; if (!img) continue;
+    const s = state.stickers[k], h = s.w * img.naturalHeight / img.naturalWidth;
+    if (p.x >= s.x && p.x <= s.x + s.w && p.y >= s.y && p.y <= s.y + h) return k;
+  }
+  const rel = state.rel.split('\n').length, rh = 68 + rel * 30;
+  if (p.x >= 832 && p.x <= 1168 && p.y >= 1170 - rh && p.y <= 1170) return null;
+  for (const k of ['aChibi', 'bChibi', 'aFace', 'bFace', 'aBody', 'bBody']) {
+    if (!includeEmpty && !imgs[k]) continue;
+    const s = SLOTS[k];
+    if (p.x >= s.x && p.x <= s.x + s.w && p.y >= s.y && p.y <= s.y + s.h) return k;
+  }
+  return null;
+}
+let drag = null;
+view.addEventListener('pointerdown', e => {
+  const p = toCanvas(e);
+  const k = hit(p, true); if (!k) return;
+  if (!imgs[k]) { panel.querySelector(`[data-img="${k}"]`).click(); return; }
+  drag = { k, p, start: STICKERS.includes(k) ? { ...state.stickers[k] } : { ...state.adjust[k] } };
+  view.setPointerCapture(e.pointerId); view.style.cursor = 'grabbing';
+});
+view.addEventListener('pointermove', e => {
+  const p = toCanvas(e);
+  if (!drag) { const k = hit(p, true); view.style.cursor = k ? (imgs[k] ? 'grab' : 'pointer') : 'default'; return; }
+  const dx = p.x - drag.p.x, dy = p.y - drag.p.y;
+  if (STICKERS.includes(drag.k)) {
+    state.stickers[drag.k].x = Math.round(drag.start.x + dx);
+    state.stickers[drag.k].y = Math.round(drag.start.y + dy);
+  } else {
+    const s = SLOTS[drag.k];
+    state.adjust[drag.k].x = clamp(drag.start.x + dx / s.w * 100, -100, 100);
+    state.adjust[drag.k].y = clamp(drag.start.y + dy / s.h * 100, -100, 100);
+  }
+  schedule();
+});
+const endDrag = () => { if (drag) { drag = null; view.style.cursor = 'grab'; syncInputs(); } };
+view.addEventListener('pointerup', endDrag);
+view.addEventListener('pointercancel', endDrag);
+view.addEventListener('wheel', e => {
+  const k = hit(toCanvas(e)); if (!k) return;
+  e.preventDefault();
+  const f = e.deltaY < 0 ? 1.05 : 1 / 1.05;
+  if (STICKERS.includes(k)) state.stickers[k].w = clamp(Math.round(state.stickers[k].w * f), 30, 800);
+  else state.adjust[k].zoom = clamp(state.adjust[k].zoom * f, 0.3, 4);
+  syncInputs(); schedule();
+}, { passive:false });
+
+// ---------- 저장 · 불러오기 ----------
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+document.getElementById('savePng').addEventListener('click', async () => {
+  await ensureFonts();
+  const sc = parseFloat(document.getElementById('scale').value);
+  const c = document.createElement('canvas');
+  c.width = Math.round(W * sc); c.height = Math.round(H * sc);
+  const x = c.getContext('2d'); x.scale(sc, sc);
+  draw(x, true);
+  c.toBlob(b => b ? download(b, 'pair-profile.png') : alert('이미지 저장에 실패했어요. 더 작은 크기로 다시 시도해 주세요.'), 'image/png');
+});
+document.getElementById('saveJson').addEventListener('click', () => {
+  download(new Blob([JSON.stringify(state)], { type:'application/json' }), 'pair-profile-work.json');
+});
+const loadInput = document.getElementById('loadJson');
+document.getElementById('openJson').addEventListener('click', () => loadInput.click());
+loadInput.addEventListener('change', async () => {
+  const f = loadInput.files[0]; if (!f) return;
+  try { await applyState(JSON.parse(await f.text())); }
+  catch (e) { alert('작업 파일을 읽지 못했어요.'); }
+  loadInput.value = '';
+});
+document.getElementById('resetAll').addEventListener('click', async () => {
+  if (!confirm('입력한 내용과 이미지를 모두 지울까요?')) return;
+  await applyState(clone(DEFAULT));
+});
+
+async function applyState(s) {
+  state = merge(DEFAULT, s);
+  for (const k of Object.keys(imgs)) delete imgs[k];
+  await Promise.all(Object.entries(state.images).map(([k, url]) => loadImg(k, url)));
+  syncInputs(); schedule();
+}
+
+// ---------- 시작 ----------
+(async () => {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) {}
+  await applyState(saved || clone(DEFAULT));
+  await ensureFonts(); schedule();
+})();
+</script>
+</body>
+</html>
